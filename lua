@@ -5,7 +5,7 @@ local UIS = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- UNLOAD PREVIOUS GUI
+-- UNLOAD PREVIOUS INSTANCE
 local previous = PlayerGui:FindFirstChild("PlayerTracker")
 
 if previous then
@@ -102,7 +102,7 @@ layout.Padding = UDim.new(0, 5)
 layout.SortOrder = Enum.SortOrder.Name
 layout.Parent = list
 
--- REMOVE HIGHLIGHT
+-- REMOVE ESP
 local function removeHighlight()
     if highlight then
         highlight:Destroy()
@@ -110,7 +110,7 @@ local function removeHighlight()
     end
 end
 
--- APPLY HIGHLIGHT
+-- APPLY ESP
 local function applyHighlight()
     removeHighlight()
 
@@ -136,7 +136,9 @@ local function applyHighlight()
     highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
     highlight.OutlineTransparency = 0
 
-    highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+    -- ESP visible through walls
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+
     highlight.Parent = character
 end
 
@@ -158,7 +160,7 @@ local function selectPlayer(player)
 
     applyHighlight()
 
-    -- Reapply when selected player respawns
+    -- Reapply ESP when target respawns
     respawnConnection = player.CharacterAdded:Connect(function()
         task.wait(0.5)
 
@@ -212,7 +214,7 @@ refreshList = function(excludedPlayer)
     end
 end
 
--- CREATE BUTTON FUNCTION
+-- BUTTON CREATOR
 local function createButton(text, y, color)
     local button = Instance.new("TextButton")
 
@@ -244,7 +246,7 @@ local unhighlightButton = createButton(
     Color3.fromRGB(190, 40, 40)
 )
 
--- CHANGEABLE KEYBIND BUTTON
+-- KEYBIND BUTTON
 local keybindButton = createButton(
     "KEYBIND: " .. toggleKey.Name,
     395,
@@ -270,7 +272,7 @@ end
 
 connect(unhighlightButton.Activated, clearSelection)
 
--- TELEPORT FUNCTION
+-- TELEPORT
 connect(teleportButton.Activated, function()
     if not selectedPlayer then
         return
@@ -296,6 +298,7 @@ end)
 -- CHANGE KEYBIND
 connect(keybindButton.Activated, function()
     changingKey = true
+
     keybindButton.Text = "PRESS ANY KEY..."
     keybindButton.BackgroundColor3 = Color3.fromRGB(180, 120, 30)
 end)
@@ -314,7 +317,7 @@ connect(UIS.InputBegan, function(input, processed)
             return
         end
 
-        -- Escape cancels keybind editing
+        -- Escape cancels editing
         if input.KeyCode ~= Enum.KeyCode.Escape then
             toggleKey = input.KeyCode
 
@@ -332,12 +335,12 @@ connect(UIS.InputBegan, function(input, processed)
         return
     end
 
-    -- Ignore input while typing
+    -- Ignore typing in chat
     if processed or UIS:GetFocusedTextBox() then
         return
     end
 
-    -- Toggle GUI
+    -- Open or close GUI
     if input.KeyCode == toggleKey then
         gui.Enabled = not gui.Enabled
     end
@@ -357,7 +360,7 @@ connect(Players.PlayerRemoving, function(player)
     refreshList(player)
 end)
 
--- LOCAL PLAYER RESPAWN
+-- KEEP ESP AFTER LOCAL RESPAWN
 connect(LocalPlayer.CharacterAdded, function()
     task.wait(0.5)
 
@@ -405,7 +408,7 @@ connect(UIS.InputChanged, function(input)
     end
 end)
 
--- AUTOMATIC UNLOAD SYSTEM
+-- AUTOMATIC UNLOAD
 local unload = Instance.new("BindableEvent")
 unload.Name = "Unload"
 unload.Parent = gui
@@ -441,3 +444,4 @@ refreshList()
 
 print("Player Tracker loaded!")
 print("Toggle keybind: " .. toggleKey.Name)
+print("Through-wall ESP enabled!")
