@@ -1,4 +1,3 @@
-
 -- SERVICES
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -26,6 +25,8 @@ local respawnConnection = nil
 local connections = {}
 local changingKey = false
 local unloaded = false
+local currentTab = "Players"
+local friendCache = {} -- [UserId] = true / false
 
 local savedKey = PlayerGui:GetAttribute("TrackerKeybind")
 local toggleKey = Enum.KeyCode[savedKey or "K"]
@@ -45,8 +46,8 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = PlayerGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(300, 445)
-frame.Position = UDim2.new(0.5, -150, 0.5, -222)
+frame.Size = UDim2.fromOffset(300, 455)
+frame.Position = UDim2.new(0.5, -150, 0.5, -227)
 frame.BackgroundColor3 = Color3.fromRGB(22, 22, 27)
 frame.BorderSizePixel = 0
 frame.Parent = gui
@@ -70,10 +71,35 @@ title.TextSize = 18
 title.Active = true
 title.Parent = frame
 
+-- TABS
+local TAB_ACTIVE = Color3.fromRGB(45, 110, 210)
+local TAB_INACTIVE = Color3.fromRGB(48, 48, 55)
+
+local function createTab(text, xScale, xOffset)
+    local tab = Instance.new("TextButton")
+    tab.Size = UDim2.new(0.5, -13, 0, 28)
+    tab.Position = UDim2.new(xScale, xOffset, 0, 40)
+    tab.BackgroundColor3 = TAB_INACTIVE
+    tab.TextColor3 = Color3.fromRGB(255, 255, 255)
+    tab.Font = Enum.Font.GothamBold
+    tab.TextSize = 13
+    tab.Text = text
+    tab.AutoButtonColor = false
+    tab.Parent = frame
+
+    round(tab, 6)
+
+    return tab
+end
+
+local playersTab = createTab("PLAYERS", 0, 10)
+local friendsTab = createTab("FRIENDS", 0.5, 3)
+playersTab.BackgroundColor3 = TAB_ACTIVE
+
 -- SELECTED PLAYER DISPLAY
 local status = Instance.new("TextLabel")
-status.Size = UDim2.new(1, -20, 0, 35)
-status.Position = UDim2.fromOffset(10, 40)
+status.Size = UDim2.new(1, -20, 0, 30)
+status.Position = UDim2.fromOffset(10, 75)
 status.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
 status.TextColor3 = Color3.fromRGB(255, 255, 255)
 status.Text = "Selected: None"
@@ -84,10 +110,28 @@ status.Parent = frame
 
 round(status, 6)
 
+-- TELEPORT TO USERNAME (press Enter to teleport)
+local userBox = Instance.new("TextBox")
+userBox.Size = UDim2.new(1, -20, 0, 32)
+userBox.Position = UDim2.fromOffset(10, 112)
+userBox.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
+userBox.BorderSizePixel = 0
+userBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+userBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
+userBox.PlaceholderText = "Type a username..."
+userBox.Text = ""
+userBox.TextSize = 13
+userBox.TextTruncate = Enum.TextTruncate.AtEnd
+userBox.Font = Enum.Font.Gotham
+userBox.ClearTextOnFocus = false
+userBox.Parent = frame
+
+round(userBox, 6)
+
 -- PLAYER LIST
 local list = Instance.new("ScrollingFrame")
-list.Size = UDim2.new(1, -20, 0, 210)
-list.Position = UDim2.fromOffset(10, 85)
+list.Size = UDim2.new(1, -20, 0, 165)
+list.Position = UDim2.fromOffset(10, 151)
 list.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
 list.BorderSizePixel = 0
 list.ScrollBarThickness = 4
@@ -101,6 +145,18 @@ local layout = Instance.new("UIListLayout")
 layout.Padding = UDim.new(0, 5)
 layout.SortOrder = Enum.SortOrder.Name
 layout.Parent = list
+
+-- Shown when the Friends tab has nobody to list
+local emptyLabel = Instance.new("TextLabel")
+emptyLabel.Name = "EmptyLabel"
+emptyLabel.Size = UDim2.new(1, -6, 0, 36)
+emptyLabel.BackgroundTransparency = 1
+emptyLabel.TextColor3 = Color3.fromRGB(150, 150, 160)
+emptyLabel.Font = Enum.Font.Gotham
+emptyLabel.TextSize = 12
+emptyLabel.Text = "No friends in this server"
+emptyLabel.Visible = false
+emptyLabel.Parent = list
 
 -- REMOVE ESP
 local function removeHighlight()
@@ -182,8 +238,15 @@ refreshList = function(excludedPlayer)
         end
     end
 
+    local shown = 0
+
     for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and player ~= excludedPlayer then
+        local inTab = currentTab == "Players"
+            or friendCache[player.UserId] == true
+
+        if player ~= LocalPlayer and player ~= excludedPlayer and inTab then
+            shown += 1
+
             local button = Instance.new("TextButton")
 
             button.Name = player.Name
@@ -212,7 +275,59 @@ refreshList = function(excludedPlayer)
             end)
         end
     end
+
+    emptyLabel.Visible = currentTab == "Friends" and shown == 0
 end
+
+-- CHECK IF A PLAYER IS YOUR FRIEND
+local function checkFriend(player)
+    if player == LocalPlayer or friendCache[player.UserId] ~= nil then
+        return
+    end
+
+    -- Runs separately because this request has to wait for Roblox
+    task.spawn(function()
+        local success, isFriend = pcall(function()
+            return LocalPlayer:IsFriendsWith(player.UserId)
+        end)
+
+        -- A failed check stays empty, so opening the tab tries again
+        if not success or unloaded or player.Parent ~= Players then
+            return
+        end
+
+        friendCache[player.UserId] = isFriend
+
+        if isFriend and currentTab == "Friends" then
+            refreshList()
+        end
+    end)
+end
+
+-- SWITCH TAB
+local function setTab(name)
+    currentTab = name
+
+    playersTab.BackgroundColor3 = name == "Players" and TAB_ACTIVE or TAB_INACTIVE
+    friendsTab.BackgroundColor3 = name == "Friends" and TAB_ACTIVE or TAB_INACTIVE
+
+    if name == "Friends" then
+        for _, player in ipairs(Players:GetPlayers()) do
+            checkFriend(player)
+        end
+    end
+
+    list.CanvasPosition = Vector2.zero
+    refreshList()
+end
+
+connect(playersTab.Activated, function()
+    setTab("Players")
+end)
+
+connect(friendsTab.Activated, function()
+    setTab("Friends")
+end)
 
 -- BUTTON CREATOR
 local function createButton(text, y, color)
@@ -235,21 +350,21 @@ end
 -- TELEPORT BUTTON
 local teleportButton = createButton(
     "TELEPORT TO PLAYER",
-    305,
+    325,
     Color3.fromRGB(45, 110, 210)
 )
 
 -- UNHIGHLIGHT BUTTON
 local unhighlightButton = createButton(
     "UNHIGHLIGHT",
-    350,
+    367,
     Color3.fromRGB(190, 40, 40)
 )
 
 -- KEYBIND BUTTON
 local keybindButton = createButton(
     "KEYBIND: " .. toggleKey.Name,
-    395,
+    409,
     Color3.fromRGB(65, 65, 80)
 )
 
@@ -273,25 +388,88 @@ end
 connect(unhighlightButton.Activated, clearSelection)
 
 -- TELEPORT
-connect(teleportButton.Activated, function()
-    if not selectedPlayer then
-        return
-    end
-
+-- Returns true if it worked
+local function teleportTo(player)
     local character = LocalPlayer.Character
-    local target = selectedPlayer.Character
+    local target = player.Character
 
     if not character or not target then
-        return
+        return false
     end
 
     local targetRoot = target:FindFirstChild("HumanoidRootPart")
     local localRoot = character:FindFirstChild("HumanoidRootPart")
 
-    if targetRoot and localRoot then
-        character:PivotTo(
-            targetRoot.CFrame * CFrame.new(0, 0, 4)
-        )
+    if not targetRoot or not localRoot then
+        return false
+    end
+
+    character:PivotTo(
+        targetRoot.CFrame * CFrame.new(0, 0, 4)
+    )
+
+    return true
+end
+
+connect(teleportButton.Activated, function()
+    if selectedPlayer then
+        teleportTo(selectedPlayer)
+    end
+end)
+
+-- FIND A PLAYER BY USERNAME OR DISPLAY NAME
+-- Exact matches win, then names that start with the text
+local function findPlayer(text)
+    local displayMatch = nil
+    local partialMatch = nil
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local name = player.Name:lower()
+            local display = player.DisplayName:lower()
+
+            if name == text then
+                return player
+            end
+
+            if display == text then
+                displayMatch = displayMatch or player
+            elseif name:sub(1, #text) == text
+                or display:sub(1, #text) == text then
+                partialMatch = partialMatch or player
+            end
+        end
+    end
+
+    return displayMatch or partialMatch
+end
+
+local function teleportToTypedUser()
+    -- Remove spaces around the name and a leading @
+    local text = userBox.Text:lower()
+    text = text:gsub("%s+$", "")
+    text = text:gsub("^%s*@?", "")
+
+    if text == "" then
+        return
+    end
+
+    local player = findPlayer(text)
+
+    userBox.Text = ""
+
+    if not player then
+        userBox.PlaceholderText = "Not in this server: " .. text
+    elseif teleportTo(player) then
+        userBox.PlaceholderText = "Teleported to " .. player.Name
+    else
+        userBox.PlaceholderText = "Couldn't teleport to " .. player.Name
+    end
+end
+
+connect(userBox.FocusLost, function(enterPressed)
+    if enterPressed then
+        teleportToTypedUser()
     end
 end)
 
@@ -347,7 +525,8 @@ connect(UIS.InputBegan, function(input, processed)
 end)
 
 -- PLAYER JOINING
-connect(Players.PlayerAdded, function()
+connect(Players.PlayerAdded, function(player)
+    checkFriend(player)
     refreshList()
 end)
 
@@ -357,6 +536,7 @@ connect(Players.PlayerRemoving, function(player)
         clearSelection()
     end
 
+    friendCache[player.UserId] = nil
     refreshList(player)
 end)
 
@@ -440,6 +620,10 @@ end
 connect(unload.Event, cleanup)
 
 -- INITIALIZE
+for _, player in ipairs(Players:GetPlayers()) do
+    checkFriend(player)
+end
+
 refreshList()
 
 print("Player Tracker loaded!")
