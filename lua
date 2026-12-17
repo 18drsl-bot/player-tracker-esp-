@@ -110,7 +110,7 @@ status.Parent = frame
 
 round(status, 6)
 
--- TELEPORT TO USERNAME (press Enter to teleport)
+-- SEARCH BOX (filters the list below)
 local userBox = Instance.new("TextBox")
 userBox.Size = UDim2.new(1, -20, 0, 32)
 userBox.Position = UDim2.fromOffset(10, 112)
@@ -118,7 +118,7 @@ userBox.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
 userBox.BorderSizePixel = 0
 userBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 userBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
-userBox.PlaceholderText = "Type a username..."
+userBox.PlaceholderText = "Search a player..."
 userBox.Text = ""
 userBox.TextSize = 13
 userBox.TextTruncate = Enum.TextTruncate.AtEnd
@@ -143,7 +143,7 @@ round(list, 6)
 
 local layout = Instance.new("UIListLayout")
 layout.Padding = UDim.new(0, 5)
-layout.SortOrder = Enum.SortOrder.Name
+layout.SortOrder = Enum.SortOrder.LayoutOrder -- best search match first
 layout.Parent = list
 
 -- Shown when the Friends tab has nobody to list
@@ -228,6 +228,57 @@ local function selectPlayer(player)
     refreshList()
 end
 
+-- WHAT IS TYPED IN THE SEARCH BOX (lowercase, no spaces around it, no leading @)
+local function searchText()
+    local text = userBox.Text:lower()
+    text = text:gsub("%s+$", "")
+    text = text:gsub("^%s*@?", "")
+    return text
+end
+
+-- PLAYERS TO SHOW, BEST MATCH FIRST
+-- Exact username, then exact display name, then names that start with
+-- the text, then names that contain it anywhere
+local function searchResults(excludedPlayer)
+    local text = searchText()
+    local results, rank = {}, {}
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        local inTab = currentTab == "Players"
+            or friendCache[player.UserId] == true
+
+        if player ~= LocalPlayer and player ~= excludedPlayer and inTab then
+            local name = player.Name:lower()
+            local display = player.DisplayName:lower()
+
+            if text == "" then
+                rank[player] = 5
+            elseif name == text then
+                rank[player] = 1
+            elseif display == text then
+                rank[player] = 2
+            elseif name:sub(1, #text) == text or display:sub(1, #text) == text then
+                rank[player] = 3
+            elseif name:find(text, 1, true) or display:find(text, 1, true) then
+                rank[player] = 4
+            end
+
+            if rank[player] then
+                table.insert(results, player)
+            end
+        end
+    end
+
+    table.sort(results, function(a, b)
+        if rank[a] ~= rank[b] then
+            return rank[a] < rank[b]
+        end
+        return a.Name:lower() < b.Name:lower()
+    end)
+
+    return results, text
+end
+
 -- REFRESH PLAYER LIST
 refreshList = function(excludedPlayer)
     if unloaded then return end
@@ -238,45 +289,51 @@ refreshList = function(excludedPlayer)
         end
     end
 
-    local shown = 0
+    local results, text = searchResults(excludedPlayer)
 
-    for _, player in ipairs(Players:GetPlayers()) do
-        local inTab = currentTab == "Players"
-            or friendCache[player.UserId] == true
+    for order, player in ipairs(results) do
+        -- While searching, the best match is at the top and shown in blue
+        local top = text ~= "" and order == 1
 
-        if player ~= LocalPlayer and player ~= excludedPlayer and inTab then
-            shown += 1
+        local button = Instance.new("TextButton")
 
-            local button = Instance.new("TextButton")
+        button.Name = player.Name
+        button.LayoutOrder = order
+        button.Size = UDim2.new(1, -6, 0, 36)
 
-            button.Name = player.Name
-            button.Size = UDim2.new(1, -6, 0, 36)
+        button.Text = player.DisplayName
+            .. " (@" .. player.Name .. ")"
 
-            button.Text = player.DisplayName
-                .. " (@" .. player.Name .. ")"
+        button.TextColor3 = Color3.fromRGB(255, 255, 255)
+        button.Font = top and Enum.Font.GothamBold or Enum.Font.Gotham
+        button.TextSize = 12
+        button.TextTruncate = Enum.TextTruncate.AtEnd
+        button.AutoButtonColor = false
 
-            button.TextColor3 = Color3.fromRGB(255, 255, 255)
-            button.Font = Enum.Font.Gotham
-            button.TextSize = 12
-            button.TextTruncate = Enum.TextTruncate.AtEnd
-            button.AutoButtonColor = false
-
-            if selectedPlayer == player then
-                button.BackgroundColor3 = Color3.fromRGB(200, 35, 35)
-            else
-                button.BackgroundColor3 = Color3.fromRGB(48, 48, 55)
-            end
-
-            button.Parent = list
-            round(button, 5)
-
-            button.Activated:Connect(function()
-                selectPlayer(player)
-            end)
+        if selectedPlayer == player then
+            button.BackgroundColor3 = Color3.fromRGB(200, 35, 35)
+        elseif top then
+            button.BackgroundColor3 = TAB_ACTIVE
+        else
+            button.BackgroundColor3 = Color3.fromRGB(48, 48, 55)
         end
+
+        button.Parent = list
+        round(button, 5)
+
+        button.Activated:Connect(function()
+            selectPlayer(player)
+        end)
     end
 
-    emptyLabel.Visible = currentTab == "Friends" and shown == 0
+    emptyLabel.Visible = #results == 0
+    if text ~= "" then
+        emptyLabel.Text = "No player found"
+    elseif currentTab == "Friends" then
+        emptyLabel.Text = "No friends in this server"
+    else
+        emptyLabel.Text = "Nobody else is here"
+    end
 end
 
 -- CHECK IF A PLAYER IS YOUR FRIEND
@@ -417,60 +474,10 @@ connect(teleportButton.Activated, function()
     end
 end)
 
--- FIND A PLAYER BY USERNAME OR DISPLAY NAME
--- Exact matches win, then names that start with the text
-local function findPlayer(text)
-    local displayMatch = nil
-    local partialMatch = nil
-
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer then
-            local name = player.Name:lower()
-            local display = player.DisplayName:lower()
-
-            if name == text then
-                return player
-            end
-
-            if display == text then
-                displayMatch = displayMatch or player
-            elseif name:sub(1, #text) == text
-                or display:sub(1, #text) == text then
-                partialMatch = partialMatch or player
-            end
-        end
-    end
-
-    return displayMatch or partialMatch
-end
-
-local function teleportToTypedUser()
-    -- Remove spaces around the name and a leading @
-    local text = userBox.Text:lower()
-    text = text:gsub("%s+$", "")
-    text = text:gsub("^%s*@?", "")
-
-    if text == "" then
-        return
-    end
-
-    local player = findPlayer(text)
-
-    userBox.Text = ""
-
-    if not player then
-        userBox.PlaceholderText = "Not in this server: " .. text
-    elseif teleportTo(player) then
-        userBox.PlaceholderText = "Teleported to " .. player.Name
-    else
-        userBox.PlaceholderText = "Couldn't teleport to " .. player.Name
-    end
-end
-
-connect(userBox.FocusLost, function(enterPressed)
-    if enterPressed then
-        teleportToTypedUser()
-    end
+-- Update the list as you type
+connect(userBox:GetPropertyChangedSignal("Text"), function()
+    list.CanvasPosition = Vector2.zero
+    refreshList()
 end)
 
 -- CHANGE KEYBIND
