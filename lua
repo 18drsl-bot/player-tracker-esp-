@@ -279,9 +279,22 @@ local function searchResults(excludedPlayer)
     return results, text
 end
 
+-- WHO IS IN THE SERVER RIGHT NOW (to notice when someone leaves or joins)
+local lastDrawn = ""
+local function whoIsHere()
+    local ids = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        table.insert(ids, player.UserId)
+    end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+
 -- REFRESH PLAYER LIST
 refreshList = function(excludedPlayer)
     if unloaded then return end
+
+    lastDrawn = excludedPlayer and "" or whoIsHere() -- someone still leaving: check again soon
 
     for _, child in ipairs(list:GetChildren()) do
         if child:IsA("TextButton") then
@@ -545,6 +558,23 @@ connect(Players.PlayerRemoving, function(player)
 
     friendCache[player.UserId] = nil
     refreshList(player)
+end)
+
+-- SAFETY NET: CHECK EVERY SECOND
+-- Redraws the list when someone left or joined without the events above catching it
+task.spawn(function()
+    while not unloaded do
+        task.wait(1)
+        if unloaded then break end
+
+        if selectedPlayer and selectedPlayer.Parent ~= Players then
+            clearSelection()
+        end
+
+        if whoIsHere() ~= lastDrawn then
+            refreshList()
+        end
+    end
 end)
 
 -- KEEP ESP AFTER LOCAL RESPAWN
